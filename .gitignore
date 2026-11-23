@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/cesium/
+*.log
+logs/
+data/private/
+.DS_Store
+.vite/
+*.tsbuildinfo

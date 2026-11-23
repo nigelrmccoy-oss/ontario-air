@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { aqhiContinuous, trailingMean, wildfireOverrideAqhi, aqhiFromSeries } from '../src/aqhi.ts';
+import { pasquillGiffordSigma, gaussianPlumeConcentration } from '../src/plume.ts';
+import { CACHE_VERSION, CACHE_CAP_BYTES, cacheKey, mayPersist } from '../src/map/MapCache.ts';
+import {
+  LOCAL_ONTARIO, MISS_LIMIT, bboxIsOntario, defaultMirrors, pickMirrors, recordMiss, recordHit,
+} from '../src/map/OverpassClient.ts';
+
+let failed = 0;
+function check(name: string, fn: () => void): void {
+  try { fn(); console.log('ok', name); }
+  catch (e) { failed++; console.error('FAIL', name, e); }
+}
+
+check('cache version prefix and 16 GB cap', () => {
+  assert.equal(CACHE_VERSION, 'v1');
+  assert.equal(CACHE_CAP_BYTES, 16 * 1024 ** 3);
+  assert.equal(cacheKey('overpass', 'tile:12/1141/1498'), 'v1:overpass:tile:12/1141/1498');
+});
+
+check('mayPersist blocks Bing, Cesium ion, Google 3D Tiles', () => {
+  assert.equal(mayPersist('https://example.org/osm/12/0/0.json'), true);
+  assert.equal(mayPersist('https://t.ssl.ak.dynamic.tiles.virtualearth.net/comp/ch/0'), false);
+  assert.equal(mayPersist('https://api.cesium.com/v1/assets/1/endpoint'), false);
+  assert.equal(mayPersist('https://tile.googleapis.com/v1/3dtiles/root.json'), false);
+});
+
+check('Ontario Overpass URL and 3-miss cooldown', () => {
+  assert.equal(LOCAL_ONTARIO, 'http://127.0.0.1:12346/api/interpreter');
+  assert.equal(MISS_LIMIT, 3);
+  assert.equal(bboxIsOntario(-80.5, 43.4, -80.2, 43.6), true);
+  assert.equal(bboxIsOntario(100, 20, 120, 40), false);
+  const ms = defaultMirrors();
+  const now = 1_000_000;
+  assert.equal(pickMirrors(ms, now, false).some((m) => m.ontarioOnly), false);
+  assert.equal(pickMirrors(ms, now, true)[0].ontarioOnly, true);
+  const local = ms[0];
+  recordMiss(local, now);
+  recordMiss(local, now);
+  assert.equal(local.coolUntil, 0);
+  recordMiss(local, now);
+  assert.ok(local.coolUntil > now);
+  assert.equal(pickMirrors(ms, now, true).some((m) => m.name === 'local-ontario'), false);
+  recordHit(local);
+  assert.equal(local.coolUntil, 0);
+});
+
+check('AQHI formula on a known triple', () => {
+  const got = aqhiContinuous(20, 30, 10);
+  const terms = (Math.exp(0.000871 * 20) - 1) + (Math.exp(0.000537 * 30) - 1) + (Math.exp(0.000487 * 10) - 1);
+  const want = (10 / 10.4) * 100 * terms;
+  assert.ok(Math.abs(got - want) < 1e-12);
+  assert.ok(got > 3 && got < 5, `expected ~3.7, got ${got}`);
+  assert.equal(trailingMean([1, 2, 3, 4], 3), 3);
+  assert.equal(wildfireOverrideAqhi(25), 3);
+  assert.equal(aqhiFromSeries([1], [1], [25], true), 3);
+});
+
+check('Pasquill–Gifford Gaussian plume is finite and decreases off-axis', () => {
+  const { sy, sz } = pasquillGiffordSigma('D', 1000);
+  assert.ok(sy > 0 && sz > 0);
+  const on = gaussianPlumeConcentration({ qGPerS: 1, uMps: 5, xM: 1000, yM: 0, zM: 0, hM: 50, stability: 'D' });
+  const off = gaussianPlumeConcentration({ qGPerS: 1, uMps: 5, xM: 1000, yM: 500, zM: 0, hM: 50, stability: 'D' });
+  assert.ok(on > 0 && off >= 0 && off < on);
+});
+
+if (failed) {
+  console.error(`${failed} failed`);
+  process.exit(1);
+}
+console.log('all tests passed');
