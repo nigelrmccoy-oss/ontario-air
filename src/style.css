@@ -26,7 +26,7 @@ html, body, #app { margin: 0; height: 100%; background: var(--bg); color: var(--
   padding: 0.6rem 0.75rem; max-width: 22rem;
 }
 #hud { top: 3rem; left: 0.75rem; }
-#options { top: 3rem; right: 0.75rem; min-width: 16rem; }
+#options { top: 3rem; right: 0.75rem; min-width: 16rem; max-width: 24rem; }
 #options[hidden], #hud[hidden] { display: none; }
 button {
   background: #21262d; color: var(--fg); border: 1px solid var(--line);

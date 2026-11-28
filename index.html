@@ -22,11 +22,12 @@
         </aside>
         <aside id="options" hidden>
           <h4>Options</h4>
-          <div class="kpi"><span>Map cache</span><b id="mcSize">— of 16 GB</b></div>
+          <h5>Map cache</h5>
+          <div class="kpi"><span>Size</span><b id="mcSize">— of 16 GB</b></div>
           <div class="kpi"><span>Tiles</span><b id="mcCount">0</b></div>
           <div class="kpi"><span>Persistent storage</span><b id="mcPersist">unknown</b></div>
           <p id="mcNotice" class="sub"></p>
-          <p class="sub">Bing, Cesium ion and Google 3D Tiles are never written to this cache (HTTP headers only).</p>
+          <p class="sub">Esri/other raster you add later may be cached; Bing, Cesium ion and Google 3D Tiles are browser HTTP cache only and are never written to IndexedDB or an exe disk folder.</p>
           <button type="button" id="mcClear">Clear map cache</button>
         </aside>
       </div>
