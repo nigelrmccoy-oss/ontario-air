@@ -146,4 +146,4 @@ document.querySelector('#scenarioControls')!.appendChild(scenarioSelect);
 applyCurrentScenario();
 
 document.querySelector('#foot')!.textContent =
-  `${ODBL_CREDIT} · Environment and Climate Change Canada · Open Government Licence – Canada. See SOURCES.md. Demo AQHI only (not live).`;
+  `${ODBL_CREDIT} · Environment and Climate Change Canada · Open Government Licence – Canada · Open-Meteo (CC BY 4.0) where used. See SOURCES.md. Demo AQHI only (not live).`;
