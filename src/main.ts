@@ -3,6 +3,8 @@ import { bindCache } from './map/MapCache.ts';
 import { ODBL_CREDIT } from './map/OverpassClient.ts';
 import { bindOptions } from './ui/options.ts';
 import { aqhiFromSeries } from './aqhi.ts';
+import { SCENARIOS, applyScenario } from './scenarios.ts';
+import { demoBackground } from './background.ts';
 
 // Southern Ontario desk: 1 world unit = 1 km, origin near Kitchener-Waterloo (43.45N, 80.49W)
 // Coordinates are approximate WGS-84 converted to local tangent plane
@@ -97,7 +99,42 @@ document.querySelector('#optBtn')!.addEventListener('click', () => {
 });
 void bindOptions(opt, cache);
 
-const demo = aqhiFromSeries([20, 22, 21], [30, 32, 31], [8, 9, 10]);
-document.querySelector('#kpiAqhi')!.textContent = Number.isFinite(demo) ? demo.toFixed(1) : '—';
+// Initialize with demo background
+const background = demoBackground();
+let currentScenario: 'none' | 'summer-smog' = 'none';
+
+// Update AQHI display
+function updateAqhi(aqhi: number): void {
+  document.querySelector('#kpiAqhi')!.textContent = Number.isFinite(aqhi) ? aqhi.toFixed(1) : '—';
+}
+
+// Apply current scenario
+function applyCurrentScenario(): void {
+  applyScenario(currentScenario, {
+    background,
+    aqhi: 0,
+    update: updateAqhi
+  });
+  document.querySelector('#kpiScenario')!.textContent = SCENARIOS[currentScenario].label;
+}
+
+// Add scenario selector
+const scenarioSelect = document.createElement('select');
+scenarioSelect.id = 'scenarioSelect';
+Object.entries(SCENARIOS).forEach(([name, { label }]) => {
+  const option = document.createElement('option');
+  option.value = name;
+  option.textContent = label;
+  scenarioSelect.appendChild(option);
+});
+scenarioSelect.addEventListener('change', () => {
+  currentScenario = scenarioSelect.value as 'none' | 'summer-smog';
+  applyCurrentScenario();
+});
+document.querySelector('#scenarioControls')!.appendChild(scenarioSelect);
+
+// Initialize
+applyCurrentScenario();
+
 document.querySelector('#foot')!.textContent =
   `${ODBL_CREDIT} · Environment and Climate Change Canada · Open Government Licence – Canada. See SOURCES.md. Demo AQHI only (not live).`;
