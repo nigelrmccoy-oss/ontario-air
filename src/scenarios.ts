@@ -5,7 +5,7 @@ import { demoBackground } from './background.ts';
 import { aqhiFromSeries } from './aqhi.ts';
 
 /** Available scenarios */
-export type ScenarioName = 'none' | 'summer-smog';
+export type ScenarioName = 'none' | 'summer-smog' | 'wildfire-smoke';
 
 /** Scenario context */
 export type ScenarioContext = {
@@ -89,6 +89,57 @@ export const SCENARIOS: Record<ScenarioName, {
         [sample[0]], // O3
         [sample[4]], // PM2.5
         false
+      );
+
+      ctx.update(aqhi);
+    }
+  },
+  'wildfire-smoke': {
+    label: 'wildfire smoke',
+    apply(ctx) {
+      // ESTIMATE: illustrative wildfire smoke event with elevated PM2.5
+      // Simulates a day where PM2.5 crosses 100 µg/m³ threshold
+      const base = demoBackground();
+
+      // Create modified values: significantly increase PM2.5 for wildfire smoke
+      const modifiedValues: number[][] = [];
+      const pollutants = [...base.pollutants];
+
+      for (let i = 0; i < pollutants.length; i++) {
+        const pollutant = pollutants[i];
+        const values = base.values[i];
+        const modified: number[] = [];
+
+        for (let j = 0; j < values.length; j++) {
+          let val = values[j];
+
+          // PM2.5: +200% for wildfire smoke (ESTIMATE: illustrative event)
+          if (pollutant === 'PM2.5') {
+            val = Math.max(50, val * 3.0);
+          }
+          // Other pollutants unchanged
+
+          modified.push(val);
+        }
+
+        modifiedValues.push(modified);
+      }
+
+      const smokeGrid: BackgroundGrid = {
+        ...base,
+        values: modifiedValues,
+        timestamp: new Date().toISOString(),
+        license: 'Open Government Licence – Canada (ESTIMATE: wildfire smoke scenario)'
+      };
+
+      // Sample at origin (near Kitchener-Waterloo)
+      const sample = smokeGrid.values.map(p => p[0]);
+      // Use wildfire override: ceil(PM2.5/10)
+      const aqhi = aqhiFromSeries(
+        [sample[1]], // NO
+        [sample[0]], // O3
+        [sample[4]], // PM2.5
+        true // wildfire override enabled
       );
 
       ctx.update(aqhi);

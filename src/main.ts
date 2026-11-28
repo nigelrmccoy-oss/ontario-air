@@ -101,11 +101,20 @@ void bindOptions(opt, cache);
 
 // Initialize with demo background
 const background = demoBackground();
-let currentScenario: 'none' | 'summer-smog' = 'none';
+let currentScenario: 'none' | 'summer-smog' | 'wildfire-smoke' = 'none';
 
 // Update AQHI display
 function updateAqhi(aqhi: number): void {
-  document.querySelector('#kpiAqhi')!.textContent = Number.isFinite(aqhi) ? aqhi.toFixed(1) : '—';
+  const aqhiEl = document.querySelector('#kpiAqhi')!;
+  const scenarioEl = document.querySelector('#kpiScenario')!;
+  const isWildfire = currentScenario === 'wildfire-smoke';
+
+  aqhiEl.textContent = Number.isFinite(aqhi) ? aqhi.toFixed(1) : '—';
+
+  // Show ESTIMATE label for wildfire override
+  if (isWildfire) {
+    aqhiEl.textContent += ' ESTIMATE';
+  }
 }
 
 // Apply current scenario
