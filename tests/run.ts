@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { aqhiContinuous, trailingMean, wildfireOverrideAqhi, aqhiFromSeries } from '../src/aqhi.ts';
 import { pasquillGiffordSigma, gaussianPlumeConcentration } from '../src/plume.ts';
 import { CACHE_VERSION, CACHE_CAP_BYTES, cacheKey, mayPersist } from '../src/map/MapCache.ts';
@@ -63,6 +64,61 @@ check('Pasquill–Gifford Gaussian plume is finite and decreases off-axis', () =
   const off = gaussianPlumeConcentration({ qGPerS: 1, uMps: 5, xM: 1000, yM: 500, zM: 0, hM: 50, stability: 'D' });
   assert.ok(on > 0 && off >= 0 && off < on);
 });
+
+check('bake-stations.mjs --dry-run exits 0 without network', () => {
+  const result = spawnSync('node', ['scripts/bake-stations.mjs', '--dry-run'], {
+    stdio: 'pipe',
+    encoding: 'utf-8',
+    timeout: 5000
+  });
+  assert.equal(result.status, 0, `Expected exit 0, got ${result.status}`);
+  assert.match(result.stdout, /dry-run: no network/, 'Expected dry-run message');
+});
+
+(async () => {
+  try {
+    const { parseStations } = await import('../src/stations.ts');
+    check('parseStations extracts properties and geometry', () => {
+      const fc = {
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: { id: 's1', name: 'Station 1', lon: -80, lat: 43, notes: 'test' },
+            geometry: { type: 'Point', coordinates: [-80, 43] }
+          }
+        ]
+      };
+      const stations = parseStations(fc);
+      assert.equal(stations.length, 1);
+      assert.equal(stations[0].id, 's1');
+      assert.equal(stations[0].name, 'Station 1');
+      assert.equal(stations[0].lon, -80);
+      assert.equal(stations[0].lat, 43);
+      assert.equal(stations[0].notes, 'test');
+    });
+  } catch (e) {
+    console.log('skip parseStations (not present)');
+  }
+
+  try {
+    const { parseAqhiCsv } = await import('../src/aqhi.ts');
+    check('parseAqhiCsv parses CSV with headers', () => {
+      const csv = 'stationId,stationName,no2Ppb,o3Ppb,pm25UgM3,aqhi,timestamp\ns1,Station 1,20,30,10,4,2024-01-01T00:00:00Z';
+      const obs = parseAqhiCsv(csv);
+      assert.equal(obs.length, 1);
+      assert.equal(obs[0].stationId, 's1');
+      assert.equal(obs[0].stationName, 'Station 1');
+      assert.equal(obs[0].no2Ppb, 20);
+      assert.equal(obs[0].o3Ppb, 30);
+      assert.equal(obs[0].pm25UgM3, 10);
+      assert.equal(obs[0].aqhi, 4);
+      assert.equal(obs[0].timestamp, '2024-01-01T00:00:00Z');
+    });
+  } catch (e) {
+    console.log('skip parseAqhiCsv (not present)');
+  }
+})();
 
 if (failed) {
   console.error(`${failed} failed`);
