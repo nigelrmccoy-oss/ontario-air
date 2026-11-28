@@ -13,7 +13,7 @@
 html, body, #app { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
 #app { display: grid; grid-template-rows: auto 1fr auto; }
 #top, #foot {
-  display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 0.75rem; flex-wrap: nowrap;
   padding: 0.4rem 0.75rem; background: var(--panel); border-bottom: 1px solid var(--line);
   z-index: 2;
 }
