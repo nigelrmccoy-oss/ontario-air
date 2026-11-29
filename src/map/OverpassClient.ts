@@ -25,7 +25,6 @@ export function defaultMirrors(): Mirror[] {
   return [
     { name: 'local-ontario', url: LOCAL_ONTARIO, misses: 0, coolUntil: 0, ontarioOnly: true },
     { name: 'kumi', url: 'https://overpass.kumi.systems/api/interpreter', misses: 0, coolUntil: 0, ontarioOnly: false },
-    { name: 'mailru', url: 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', misses: 0, coolUntil: 0, ontarioOnly: false },
     { name: 'private.coffee', url: 'https://overpass.private.coffee/api/interpreter', misses: 0, coolUntil: 0, ontarioOnly: false },
     { name: 'overpass-api.de', url: 'https://overpass-api.de/api/interpreter', misses: 0, coolUntil: 0, ontarioOnly: false },
   ];
