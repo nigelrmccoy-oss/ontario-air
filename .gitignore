@@ -7,3 +7,8 @@ data/private/
 .DS_Store
 .vite/
 *.tsbuildinfo
+
+# Env files and secrets (do not commit)
+.env
+.env.*
+!.env.example
