@@ -60,3 +60,83 @@ export function recordHit(m: Mirror): void {
 export function cooldownMsRemaining(m: Mirror, now: number): number {
   return Math.max(0, m.coolUntil - now);
 }
+
+/**
+ * Build an Overpass QL query for southern Ontario features.
+ * Tight feature set: admin boundaries + water + motorway + trunk.
+ */
+export function buildQuery(bbox: { minLon: number; minLat: number; maxLon: number; maxLat: number }): string {
+  const { minLon, minLat, maxLon, maxLat } = bbox;
+  return `[out:json][timeout:25];
+(
+  // Admin boundaries
+  relation["boundary"="administrative"]["admin_level"="6"](${minLon},${minLat},${maxLon},${maxLat});
+  relation["boundary"="administrative"]["admin_level"="8"](${minLon},${minLat},${maxLon},${maxLat});
+  relation["boundary"="administrative"]["admin_level"="9"](${minLon},${minLat},${maxLon},${maxLat});
+
+  // Water features
+  way["natural"="water"]["waterway"!~"^(river|canal|stream|drain)"](${minLon},${minLat},${maxLon},${maxLat});
+  way["natural"="water"]["water"](${minLon},${minLat},${maxLon},${maxLat});
+  way["natural"="coastline"](${minLon},${minLat},${maxLon},${maxLat});
+
+  // Roads
+  way["highway"="motorway"](${minLon},${minLat},${maxLon},${maxLat});
+  way["highway"="motorway_link"](${minLon},${minLat},${maxLon},${maxLat});
+  way["highway"="trunk"](${minLon},${minLat},${maxLon},${maxLat});
+  way["highway"="trunk_link"](${minLon},${minLat},${maxLon},${maxLat});
+);
+out body;
+>;
+out skel qt;
+`;
+}
+
+/**
+ * Query Overpass API with fallback to public mirrors.
+ * @param ql Overpass QL query string
+ * @param opts Options including mirrors list and current timestamp
+ */
+export async function queryOverpass(
+  ql: string,
+  opts: {
+    mirrors: Mirror[];
+    now: number;
+    ontario: boolean;
+  }
+): Promise<{ data: any; mirror: Mirror } | null> {
+  const { mirrors, now, ontario } = opts;
+  const candidates = pickMirrors(mirrors, now, ontario);
+
+  for (const mirror of candidates) {
+    try {
+      const controller = new AbortController();
+      const timeout = mirror.url === LOCAL_ONTARIO
+        ? LOCAL_TIMEOUT_MS
+        : PUBLIC_TIMEOUT_MS;
+
+      const timeoutId = setTimeout(() => controller.abort(), timeout);
+
+      const res = await fetch(mirror.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `data=${encodeURIComponent(ql)}`,
+        signal: controller.signal
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      recordHit(mirror);
+      return { data, mirror };
+    } catch (err) {
+      recordMiss(mirror, now);
+      continue;
+    }
+  }
+
+  return null;
+}
