@@ -22,45 +22,50 @@ export function parseAqhiCsv(text: string): AqhiObs[] {
   const lines = text.split('\n').filter(line => line.trim() && !line.trim().startsWith('#'));
   if (lines.length === 0) return [];
 
-  const headers = lines[0].split(',');
+  const headers = lines[0].split(',').map(h => h.trim());
   const result: AqhiObs[] = [];
 
   for (let i = 1; i < lines.length; i++) {
-    const values = lines[i].split(',');
-    if (values.length !== headers.length) continue;
-
+    const values = lines[i].split(',').map(v => v.trim());
     const obs: AqhiObs = {
       stationId: '',
       stationName: '',
     };
 
     for (let j = 0; j < headers.length; j++) {
-      const header = headers[j].trim();
-      const value = values[j].trim();
+      const header = headers[j];
+      const value = values[j];
 
       switch (header) {
+        case 'stationId':
         case 'Station ID':
         case 'Station ID (numeric)':
           obs.stationId = value;
           break;
+        case 'stationName':
         case 'Station Name':
           obs.stationName = value;
           break;
+        case 'no2Ppb':
         case 'NO2 (ppb)':
         case 'NO2':
-          obs.no2Ppb = parseFloat(value) || undefined;
+          obs.no2Ppb = value === '' ? undefined : parseFloat(value);
           break;
+        case 'o3Ppb':
         case 'O3 (ppb)':
         case 'O3':
-          obs.o3Ppb = parseFloat(value) || undefined;
+          obs.o3Ppb = value === '' ? undefined : parseFloat(value);
           break;
+        case 'pm25UgM3':
         case 'PM2.5 (µg/m³)':
         case 'PM2.5':
-          obs.pm25UgM3 = parseFloat(value) || undefined;
+          obs.pm25UgM3 = value === '' ? undefined : parseFloat(value);
           break;
+        case 'aqhi':
         case 'AQHI':
-          obs.aqhi = parseFloat(value) || undefined;
+          obs.aqhi = value === '' ? undefined : parseFloat(value);
           break;
+        case 'timestamp':
         case 'Date':
           obs.timestamp = value;
           break;
