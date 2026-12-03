@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { aqhiContinuous, trailingMean, wildfireOverrideAqhi, aqhiFromSeries } from '../src/aqhi.ts';
 import { pasquillGiffordSigma, gaussianPlumeConcentration, samplePlumeField, plumeOffsetM } from '../src/plume.ts';
-import { CACHE_VERSION, CACHE_CAP_BYTES, cacheKey, mayPersist } from '../src/map/MapCache.ts';
+import { CACHE_VERSION, CACHE_CAP_BYTES, cacheKey, mayPersist, evictOldest } from '../src/map/MapCache.ts';
 import {
   LOCAL_ONTARIO, MISS_LIMIT, bboxIsOntario, defaultMirrors, pickMirrors, recordMiss, recordHit,
 } from '../src/map/OverpassClient.ts';
@@ -23,6 +23,26 @@ check('mayPersist blocks Bing, Cesium ion, Google 3D Tiles', () => {
   assert.equal(mayPersist('https://example.org/osm/12/0/0.json'), true);
   assert.equal(mayPersist('https://t.ssl.ak.dynamic.tiles.virtualearth.net/comp/ch/0'), false);
   assert.equal(mayPersist('https://api.cesium.com/v1/assets/1/endpoint'), false);
+  assert.equal(mayPersist('https://tile.googleapis.com/v1/3dtiles/root.json'), false);
+});
+
+check('evictOldest: under cap keeps all; over cap drops oldest first; input untouched', () => {
+  const entries = [
+    { key: 'v1:dem:c', t: 30, bytes: 40 },
+    { key: 'v1:dem:a', t: 10, bytes: 50 },
+    { key: 'v1:dem:b', t: 20, bytes: 30 },
+  ];
+  const under = evictOldest(entries, 120);
+  assert.deepEqual(under.evict, []);
+  assert.equal(under.keep.length, 3);
+  const over = evictOldest(entries, 60);
+  assert.deepEqual(over.evict, ['v1:dem:a', 'v1:dem:b']);
+  assert.deepEqual(over.keep.map((e) => e.key), ['v1:dem:c']);
+  assert.ok(over.keep.reduce((n, e) => n + e.bytes, 0) <= 60);
+  assert.equal(entries.length, 3);
+  assert.equal(entries[1].key, 'v1:dem:a');
+  assert.equal(mayPersist('https://ecn.t0.tiles.virtualearth.net/tiles/a0.jpeg'), false);
+  assert.equal(mayPersist('https://api.cesium.com/v1/assets/2/endpoint'), false);
   assert.equal(mayPersist('https://tile.googleapis.com/v1/3dtiles/root.json'), false);
 });
 

@@ -15,6 +15,31 @@ export type CacheKind = 'overpass' | 'dem' | 'gebco' | 'grib' | 'geojson' | 'oth
 
 interface Row { key: string; t: number; bytes: number; data: unknown }
 
+export interface LruEntry { key: string; t: number; bytes: number }
+
+/**
+ * Pure LRU helper (used by IndexedDB eviction and any exe window.mapCache).
+ * Drops the oldest entries (lowest t first, stable on ties) while the sum of bytes exceeds capBytes.
+ * Does not mutate the input.
+ */
+export function evictOldest(
+  entries: readonly LruEntry[],
+  capBytes: number,
+): { evict: string[]; keep: LruEntry[] } {
+  const sorted = entries.map((e, i) => ({ e: { ...e }, i })).sort((a, b) => a.e.t - b.e.t || a.i - b.i);
+  let total = sorted.reduce((n, x) => n + (x.e.bytes || 0), 0);
+  const evict: string[] = [];
+  let k = 0;
+  while (total > capBytes && k < sorted.length) {
+    total -= sorted[k].e.bytes || 0;
+    evict.push(sorted[k].e.key);
+    k++;
+  }
+  const gone = new Set(evict);
+  const keep = entries.filter((e) => !gone.has(e.key)).map((e) => ({ ...e }));
+  return { evict, keep };
+}
+
 interface DiskCache {
   get(key: string): Promise<Row | null>;
   put(row: Row): Promise<void>;
@@ -113,29 +138,60 @@ export function bindCache(dbName: string) {
 
   let putCount = 0;
 
-  async function evictIfNeeded(db: IDBDatabase): Promise<void> {
-    try {
-      const estimate = await navigator.storage?.estimate?.();
-      const cap = Math.min(CACHE_CAP_BYTES, estimate?.quota ? 0.8 * estimate.quota : CACHE_CAP_BYTES);
-      const usage = estimate?.usage ?? 0;
-      if (usage <= cap) return;
-      await new Promise<void>((resolve) => {
-        const tx = db.transaction(STORE, 'readwrite');
-        const cursor = tx.objectStore(STORE).index('t').openCursor(null, 'next');
-        let deleted = 0;
-        cursor.onsuccess = () => {
-          const c = cursor.result;
-          if (!c || deleted >= 500) {
-            cacheNotice = 'Map storage trimmed (oldest tiles)';
-            resolve();
-            return;
-          }
-          tx.objectStore(STORE).delete(c.primaryKey);
-          deleted++;
+  /** Read { key, t, bytes } for every row (data is not kept). */
+  function scanEntries(db: IDBDatabase): Promise<LruEntry[]> {
+    return new Promise((resolve) => {
+      const out: LruEntry[] = [];
+      try {
+        const req = db.transaction(STORE, 'readonly').objectStore(STORE).openCursor();
+        req.onsuccess = () => {
+          const c = req.result;
+          if (!c) { resolve(out); return; }
+          const row = c.value as Row;
+          out.push({ key: row.key, t: row.t, bytes: row.bytes || 0 });
           c.continue();
         };
-        cursor.onerror = () => resolve();
-      });
+        req.onerror = () => resolve(out);
+      } catch {
+        resolve(out);
+      }
+    });
+  }
+
+  function deleteKeys(db: IDBDatabase, keys: string[]): Promise<void> {
+    if (!keys.length) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(STORE, 'readwrite');
+        const store = tx.objectStore(STORE); // delete lives on IDBObjectStore, not IDBTransaction
+        for (const k of keys) store.delete(k);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  /**
+   * LRU by recorded bytes: evict oldest rows until sum(bytes) <= CACHE_CAP_BYTES.
+   * Safety net: if the browser reports usage above 80% of quota, also drop up to 500 more oldest rows.
+   */
+  async function evictIfNeeded(db: IDBDatabase): Promise<void> {
+    try {
+      const entries = await scanEntries(db);
+      const { evict, keep } = evictOldest(entries, CACHE_CAP_BYTES);
+      const toDelete = [...evict];
+      const estimate = await navigator.storage?.estimate?.();
+      if (estimate?.quota && (estimate.usage ?? 0) > 0.8 * estimate.quota) {
+        const extra = [...keep].sort((a, b) => a.t - b.t).slice(0, 500).map((e) => e.key);
+        toDelete.push(...extra);
+      }
+      if (toDelete.length) {
+        await deleteKeys(db, toDelete);
+        cacheNotice = 'Map storage trimmed (oldest tiles)';
+      }
     } catch { /* fail soft */ }
   }
 
