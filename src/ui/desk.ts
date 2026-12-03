@@ -19,7 +19,64 @@ export type Desk = {
   setScenarioAqhi(value: number | null, label?: string): void;
   isWildfire(): boolean;
   render(): void;
+  /** AQHI text for a station by id or name (case-insensitive), or null if no such station/series. */
+  stationAqhi(idOrName: string): { text: string; source: string } | null;
+  showFaceplate(fp: Faceplate | null): void;
 };
+
+/** Compact SCADA-style faceplate for a picked marker or point source. */
+export type Faceplate = {
+  title: string;
+  kind: 'station' | 'city' | 'source';
+  lon: number;
+  lat: number;
+  /** e.g. "AQHI 3" or "SO2 8.93 g/s ESTIMATE" */
+  value: string;
+  /** e.g. "MSC station", "NPRI ESTIMATE", "RAQDPS", "demo fixture" */
+  source: string;
+};
+
+function buildFaceplate(): { el: HTMLElement; fill(fp: Faceplate | null): void } {
+  const el = document.createElement('aside');
+  el.id = 'faceplate';
+  el.hidden = true;
+  const head = document.createElement('div');
+  head.className = 'fp-head';
+  const title = document.createElement('b');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '×';
+  close.title = 'Close';
+  close.addEventListener('click', () => { el.hidden = true; });
+  head.append(title, close);
+  const rows = document.createElement('div');
+  el.append(head, rows);
+  const row = (k: string, v: string): HTMLElement => {
+    const r = document.createElement('div');
+    r.className = 'kpi';
+    const a = document.createElement('span');
+    a.textContent = k;
+    const b = document.createElement('b');
+    b.textContent = v;
+    r.append(a, b);
+    return r;
+  };
+  return {
+    el,
+    fill(fp: Faceplate | null): void {
+      if (!fp) { el.hidden = true; return; }
+      title.textContent = fp.title;
+      el.dataset.kind = fp.kind;
+      rows.replaceChildren(
+        row('Type', fp.kind),
+        row('Lat, lon', `${fp.lat.toFixed(4)}, ${fp.lon.toFixed(4)}`),
+        row(fp.kind === 'source' ? 'Emission' : 'AQHI', fp.value),
+        row('Source:', fp.source),
+      );
+      el.hidden = false;
+    },
+  };
+}
 
 export function bindDesk(root: HTMLElement): Desk {
   const kpiAqhi = root.querySelector<HTMLElement>('#kpiAqhi') ?? document.querySelector<HTMLElement>('#kpiAqhi');
@@ -47,6 +104,10 @@ export function bindDesk(root: HTMLElement): Desk {
   note.className = 'sub';
 
   root.append(stationRow, wfRow, note);
+
+  // Faceplate sits beside the HUD (same positioned parent), never over #top.
+  const faceplate = buildFaceplate();
+  (root.parentElement ?? document.body).append(faceplate.el);
 
   let stations: DeskStation[] = [];
   let selected = '';
@@ -99,5 +160,19 @@ export function bindDesk(root: HTMLElement): Desk {
     },
     isWildfire(): boolean { return wildfire.checked; },
     render,
+    stationAqhi(idOrName: string): { text: string; source: string } | null {
+      const q = idOrName.toLowerCase();
+      const st = stations.find((x) => x.id.toLowerCase() === q || x.name.toLowerCase().replace(/ \(demo\)$/, '') === q);
+      if (!st) return null;
+      const s = series.get(st.id);
+      if (!s) return null;
+      const wf = wildfire.checked;
+      const v = aqhiFromSeries(s.no2Ppb, s.o3Ppb, s.pm25UgM3, wf);
+      return {
+        text: wf ? `${formatAqhi(v)} ESTIMATE (wildfire override)` : formatAqhi(v),
+        source: s.demo ? `MSC station, ${s.source}` : s.source,
+      };
+    },
+    showFaceplate(fp: Faceplate | null): void { faceplate.fill(fp); },
   };
 }

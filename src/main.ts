@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { bindCache } from './map/MapCache.ts';
 import { ODBL_CREDIT } from './map/OverpassClient.ts';
 import { bindOptions } from './ui/options.ts';
-import { bindDesk, type DeskSeries, type DeskStation } from './ui/desk.ts';
+import { bindDesk, type DeskSeries, type DeskStation, type Faceplate } from './ui/desk.ts';
+import { demoSources, type PointSource } from './sources.ts';
 import { parseStations, type StationsFeatureCollection } from './stations.ts';
 import { SCENARIOS, applyScenario } from './scenarios.ts';
 import { demoBackground } from './background.ts';
@@ -24,6 +25,27 @@ const CITIES: CityMarker[] = [
   { name: 'Guelph', x: -50, z: 50, color: 0x4d96ff }, // Northwest of Toronto
   { name: 'Kitchener', x: -20, z: 30, color: 0x9d4edd }, // Near origin
 ];
+
+/** City-centre coordinates (Wikipedia infoboxes, WGS-84) for the faceplate; marker positions above are schematic. */
+const CITY_LONLAT: Record<string, [number, number]> = {
+  Windsor: [-83.0364, 42.3149],
+  London: [-81.2453, 42.9849],
+  Hamilton: [-79.8711, 43.2557],
+  Toronto: [-79.3832, 43.6532],
+  Guelph: [-80.2482, 43.5448],
+  Kitchener: [-80.4925, 43.4516],
+};
+
+/** Local tangent plane, 1 unit = 1 km, origin 43.45N 80.49W (same convention as CITIES: x east, z north). */
+const ORIGIN_LON = -80.49;
+const ORIGIN_LAT = 43.45;
+function lonLatToLocal(lon: number, lat: number): { x: number; z: number } {
+  const kmPerDegLat = 111.32;
+  const kmPerDegLon = 111.32 * Math.cos((ORIGIN_LAT * Math.PI) / 180);
+  return { x: (lon - ORIGIN_LON) * kmPerDegLon, z: (lat - ORIGIN_LAT) * kmPerDegLat };
+}
+
+type PickData = { kind: 'city'; city: string } | { kind: 'source'; src: PointSource };
 
 const cache = bindCache('ontario-air-map');
 
@@ -49,6 +71,7 @@ ground.rotation.x = -Math.PI / 2;
 scene.add(ground);
 
 // Add city markers as sprites
+const pickables: THREE.Object3D[] = [];
 const spriteMap = new THREE.TextureLoader().load('/data/sprite.png');
 CITIES.forEach(city => {
   const spriteMaterial = new THREE.SpriteMaterial({
@@ -59,6 +82,8 @@ CITIES.forEach(city => {
   const sprite = new THREE.Sprite(spriteMaterial);
   sprite.position.set(city.x, 1, city.z);
   sprite.scale.set(8, 8, 1);
+  sprite.userData.pick = { kind: 'city', city: city.name } satisfies PickData;
+  pickables.push(sprite);
   scene.add(sprite);
 
   // Add label
@@ -78,6 +103,20 @@ CITIES.forEach(city => {
   label.scale.set(10, 4, 1);
   scene.add(label);
 });
+
+// NPRI point sources (ESTIMATE rates) as small cones.
+const SOURCES: PointSource[] = demoSources();
+for (const src of SOURCES) {
+  const p = lonLatToLocal(src.lon, src.lat);
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(3, 8, 8),
+    new THREE.MeshLambertMaterial({ color: 0xd2691e }),
+  );
+  cone.position.set(p.x, 4, p.z);
+  cone.userData.pick = { kind: 'source', src } satisfies PickData;
+  pickables.push(cone);
+  scene.add(cone);
+}
 
 function resize(): void {
   const w = canvas.clientWidth || window.innerWidth;
@@ -142,6 +181,41 @@ void loadDeskStations().then((list: DeskStation[]) => {
   desk.setStations(list);
 });
 
+// Picking: raycast against city sprites and source cones; show a faceplate.
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+function faceplateFor(data: PickData): Faceplate {
+  if (data.kind === 'source') {
+    const s = data.src;
+    return {
+      title: s.name,
+      kind: 'source',
+      lon: s.lon,
+      lat: s.lat,
+      value: `${s.pollutant} ${s.hourlyGPerS.toFixed(2)} g/s ESTIMATE`,
+      source: 'NPRI ESTIMATE (hourly rate from annual total)',
+    };
+  }
+  const [lon, lat] = CITY_LONLAT[data.city] ?? [NaN, NaN];
+  const aq = desk.stationAqhi(data.city);
+  return {
+    title: data.city,
+    kind: aq ? 'station' : 'city',
+    lon,
+    lat,
+    value: aq ? aq.text : '— (no AQHI station here)',
+    source: aq ? aq.source : 'demo fixture (city marker)',
+  };
+}
+canvas.addEventListener('click', (ev: MouseEvent) => {
+  const r = canvas.getBoundingClientRect();
+  pointer.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  const hit = raycaster.intersectObjects(pickables, false)[0];
+  const data = hit?.object.userData.pick as PickData | undefined;
+  desk.showFaceplate(data ? faceplateFor(data) : null);
+});
+
 // Apply current scenario
 function applyCurrentScenario(): void {
   applyScenario(currentScenario, {
@@ -165,7 +239,8 @@ scenarioSelect.addEventListener('change', () => {
   currentScenario = scenarioSelect.value as 'none' | 'summer-smog' | 'wildfire-smoke';
   applyCurrentScenario();
 });
-document.querySelector('#scenarioControls')!.appendChild(scenarioSelect);
+// index.html has no #scenarioControls; fall back to the HUD so the selector is not lost.
+(document.querySelector('#scenarioControls') ?? document.querySelector('#hud')!).appendChild(scenarioSelect);
 
 // Initialize
 applyCurrentScenario();

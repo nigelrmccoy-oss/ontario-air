@@ -40,3 +40,16 @@ button:hover { border-color: var(--accent); }
 }
 input[type="range"] { width: 14rem; }
 .kpi { display: flex; justify-content: space-between; gap: 1rem; font-variant-numeric: tabular-nums; }
+
+/* OA 12: SCADA faceplate (below the HUD, never over #top or Options) */
+#faceplate {
+  position: absolute; z-index: 3; left: 0.75rem; bottom: 0.75rem; min-width: 15rem; max-width: 22rem;
+  background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  padding: 0.5rem 0.75rem; font-size: 0.85rem;
+}
+#faceplate[hidden] { display: none; }
+#faceplate[data-kind="source"] { border-left-color: var(--warn); }
+#faceplate .fp-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.3rem; }
+#faceplate .fp-head button { padding: 0 0.4rem; }
+#hud select { background: #21262d; color: var(--fg); border: 1px solid var(--line); }
+#aqhiNote { margin: 0.3rem 0 0; font-size: 0.75rem; color: var(--muted); }
