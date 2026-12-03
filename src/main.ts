@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { bindCache } from './map/MapCache.ts';
 import { ODBL_CREDIT } from './map/OverpassClient.ts';
 import { bindOptions } from './ui/options.ts';
-import { aqhiFromSeries } from './aqhi.ts';
+import { bindDesk, type DeskSeries, type DeskStation } from './ui/desk.ts';
+import { parseStations, type StationsFeatureCollection } from './stations.ts';
 import { SCENARIOS, applyScenario } from './scenarios.ts';
 import { demoBackground } from './background.ts';
 
@@ -103,19 +104,43 @@ void bindOptions(opt, cache);
 const background = demoBackground();
 let currentScenario: 'none' | 'summer-smog' | 'wildfire-smoke' = 'none';
 
-// Update AQHI display
+const desk = bindDesk(document.querySelector<HTMLElement>('#hud')!);
+
+// Scenario AQHI (ESTIMATE) overrides the station reading while a scenario is active.
 function updateAqhi(aqhi: number): void {
-  const aqhiEl = document.querySelector('#kpiAqhi')!;
-  const scenarioEl = document.querySelector('#kpiScenario')!;
-  const isWildfire = currentScenario === 'wildfire-smoke';
+  desk.setScenarioAqhi(currentScenario === 'none' ? null : aqhi, SCENARIOS[currentScenario].label);
+}
 
-  aqhiEl.textContent = Number.isFinite(aqhi) ? aqhi.toFixed(1) : '—';
+// ESTIMATE demo 3-hour series (ppb, ppb, µg/m³), used until live Datamart observations are wired.
+const DEMO_SERIES: DeskSeries = {
+  no2Ppb: [12, 14, 15],
+  o3Ppb: [28, 30, 32],
+  pm25UgM3: [8, 9, 10],
+  source: 'demo series (ESTIMATE)',
+  demo: true,
+};
+const DEMO_STATIONS: DeskStation[] = [
+  { id: 'demo-kitchener', name: 'Kitchener (demo)' },
+  { id: 'demo-guelph', name: 'Guelph (demo)' },
+];
 
-  // Show ESTIMATE label for wildfire override
-  if (isWildfire) {
-    aqhiEl.textContent += ' ESTIMATE';
+async function loadDeskStations(): Promise<DeskStation[]> {
+  try {
+    const res = await fetch('./data/stations.json');
+    if (!res.ok) throw new Error(String(res.status));
+    // The baked file carries `// ESTIMATE` line comments; strip them before JSON.parse.
+    const text = (await res.text()).replace(/(^|[\s,])\/\/[^\n]*/g, '$1');
+    const list = parseStations(JSON.parse(text) as StationsFeatureCollection);
+    return list.map((st) => ({ id: st.id, name: st.name }));
+  } catch {
+    return DEMO_STATIONS;
   }
 }
+
+void loadDeskStations().then((list: DeskStation[]) => {
+  for (const st of list) desk.setSeries(st.id, DEMO_SERIES);
+  desk.setStations(list);
+});
 
 // Apply current scenario
 function applyCurrentScenario(): void {
@@ -137,7 +162,7 @@ Object.entries(SCENARIOS).forEach(([name, { label }]) => {
   scenarioSelect.appendChild(option);
 });
 scenarioSelect.addEventListener('change', () => {
-  currentScenario = scenarioSelect.value as 'none' | 'summer-smog';
+  currentScenario = scenarioSelect.value as 'none' | 'summer-smog' | 'wildfire-smoke';
   applyCurrentScenario();
 });
 document.querySelector('#scenarioControls')!.appendChild(scenarioSelect);

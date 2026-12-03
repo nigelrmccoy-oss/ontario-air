@@ -135,3 +135,14 @@ export function aqhiFromSeries(no2: number[], o3: number[], pm25: number[], wild
   }
   return aqhiContinuous(trailingMean(no2), trailingMean(o3), trailingMean(pm25));
 }
+
+/**
+ * AQHI display: whole number on the 1–10 scale, "10+" above 10 (ECCC presentation).
+ * Non-finite → "—". Does not change the formula.
+ */
+export function formatAqhi(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  const r = Math.round(value);
+  if (r > 10) return '10+';
+  return String(Math.max(1, r));
+}
