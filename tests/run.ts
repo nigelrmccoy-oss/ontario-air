@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { aqhiContinuous, trailingMean, wildfireOverrideAqhi, aqhiFromSeries } from '../src/aqhi.ts';
-import { pasquillGiffordSigma, gaussianPlumeConcentration } from '../src/plume.ts';
+import { pasquillGiffordSigma, gaussianPlumeConcentration, samplePlumeField, plumeOffsetM } from '../src/plume.ts';
 import { CACHE_VERSION, CACHE_CAP_BYTES, cacheKey, mayPersist } from '../src/map/MapCache.ts';
 import {
   LOCAL_ONTARIO, MISS_LIMIT, bboxIsOntario, defaultMirrors, pickMirrors, recordMiss, recordHit,
@@ -65,6 +65,22 @@ check('Pasquill–Gifford Gaussian plume is finite and decreases off-axis', () =
   assert.ok(on > 0 && off >= 0 && off < on);
 });
 
+check('samplePlumeField: wind FROM west carries plume east; two sources double; upwind ~0', () => {
+  const src = { lon: -80.0, lat: 43.5, hourlyGPerS: 10, pollutant: 'SO2', stackHeightM: 50 };
+  const wind = { speedMps: 5, dirFromDeg: 270 }; // blows FROM the west, plume travels east
+  const east = { lon: -79.96, lat: 43.5 }; // ~3.2 km east = downwind
+  const off = plumeOffsetM(src, east.lon, east.lat, wind.dirFromDeg);
+  assert.ok(off.xM > 3000 && off.xM < 3400, `xM ${off.xM}`);
+  assert.ok(Math.abs(off.yM) < 1);
+  const one = samplePlumeField([src], wind, east.lon, east.lat, { stability: 'D' });
+  const two = samplePlumeField([src, { ...src }], wind, east.lon, east.lat, { stability: 'D' });
+  assert.ok(one > 0, `downwind value ${one}`);
+  assert.ok(Math.abs(two - 2 * one) < 1e-12 * Math.max(1, one));
+  const upwind = samplePlumeField([src], wind, -80.04, 43.5, { stability: 'D' });
+  assert.ok(upwind < one * 1e-6, `upwind ${upwind}`);
+  assert.throws(() => samplePlumeField([src], wind, east.lon, east.lat, { pollutant: 'O3' }));
+});
+
 check('bake-stations.mjs --dry-run exits 0 without network', () => {
   const result = spawnSync('node', ['scripts/bake-stations.mjs', '--dry-run'], {
     stdio: 'pipe',
@@ -75,7 +91,7 @@ check('bake-stations.mjs --dry-run exits 0 without network', () => {
   assert.match(result.stdout, /dry-run: no network/, 'Expected dry-run message');
 });
 
-(async () => {
+{
   try {
     const { parseStations } = await import('../src/stations.ts');
     check('parseStations extracts properties and geometry', () => {
@@ -118,7 +134,7 @@ check('bake-stations.mjs --dry-run exits 0 without network', () => {
   } catch (e) {
     console.log('skip parseAqhiCsv (not present)');
   }
-})();
+}
 
 if (failed) {
   console.error(`${failed} failed`);

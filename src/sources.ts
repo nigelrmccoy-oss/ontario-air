@@ -9,6 +9,8 @@ export type PointSource = {
   hourlyGPerS: number;
   estimate: true;
   excludedNote: string;
+  /** Effective stack height in metres if known; plume.ts defaults to 80 m (ESTIMATE). */
+  stackHeightM?: number;
 };
 
 export function parseNpri(json: any): PointSource[] {
@@ -23,6 +25,7 @@ export function parseNpri(json: any): PointSource[] {
     hourlyGPerS: f.properties.hourlyGPerS,
     estimate: true,
     excludedNote: f.properties.excludedNote,
+    stackHeightM: typeof f.properties.stackHeightM === 'number' ? f.properties.stackHeightM : undefined,
   }));
 }
 
