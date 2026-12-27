@@ -7,6 +7,8 @@ import { demoSources, type PointSource } from './sources.ts';
 import { parseStations, type StationsFeatureCollection } from './stations.ts';
 import { SCENARIOS, applyScenario } from './scenarios.ts';
 import { demoBackground } from './background.ts';
+import { buildBasemap, makeStationBadge } from './basemap.ts';
+import { aqhiFromSeries, formatAqhi } from './aqhi.ts';
 
 // Southern Ontario desk: 1 world unit = 1 km, origin near Kitchener-Waterloo (43.45N, 80.49W)
 // Coordinates are approximate WGS-84 converted to local tangent plane
@@ -52,25 +54,36 @@ const cache = bindCache('ontario-air-map');
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b1a12);
+scene.background = new THREE.Color(0x1b3a55);
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 5000);
 // Positioned to show Windsor (SW) to Toronto (NE) corridor
-camera.position.set(-150, 350, 180);
-camera.lookAt(-50, 0, 80);
-scene.add(new THREE.AmbientLight(0x88aa99, 0.8));
+// View from below so north is up and east is on the right (from above, north-up mirrors east).
+camera.up.set(0, 0, 1);
+camera.position.set(-60, -640, 0);
+camera.lookAt(-60, 0, 0);
+scene.add(new THREE.AmbientLight(0xffffff, 1.15));
 const sun = new THREE.DirectionalLight(0xfff4e0, 0.6);
 sun.position.set(-200, 300, 200);
 scene.add(sun);
 
-// Ground plane: 400km x 280km, colored to suggest land/water
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(400, 280),
-  new THREE.MeshLambertMaterial({ color: 0x1a3328 }),
-);
-ground.rotation.x = -Math.PI / 2;
-scene.add(ground);
+// Southern Ontario basemap: slate water, land, Great Lakes and shorelines.
+scene.add(buildBasemap());
+
+// Snap schematic city markers onto their real WGS-84 positions so they sit on the basemap.
+for (const city of CITIES) {
+  const ll = CITY_LONLAT[city.name];
+  if (!ll) continue;
+  const p = lonLatToLocal(ll[0], ll[1]);
+  city.x = p.x;
+  city.z = p.z;
+}
 
 // Add city markers as sprites
+const cityLabels = new Map<string, THREE.Sprite>();
+function demoAqhiText(): string {
+  return formatAqhi(aqhiFromSeries([12, 14, 15], [28, 30, 32], [8, 9, 10]));
+}
+
 const pickables: THREE.Object3D[] = [];
 const spriteMap = (() => {
   const c = document.createElement('canvas');
@@ -96,27 +109,24 @@ CITIES.forEach(city => {
   });
   const sprite = new THREE.Sprite(spriteMaterial);
   sprite.position.set(city.x, 1, city.z);
-  sprite.scale.set(8, 8, 1);
+  sprite.scale.set(16, 16, 1);
+  sprite.renderOrder = 4;
   sprite.userData.pick = { kind: 'city', city: city.name } satisfies PickData;
   pickables.push(sprite);
   scene.add(sprite);
 
-  // Add label
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 32;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.font = '12px Arial';
-  ctx.fillStyle = '#fff';
-  ctx.textAlign = 'center';
-  ctx.fillText(city.name, canvas.width / 2, canvas.height / 2);
-  const texture = new THREE.CanvasTexture(canvas);
-  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
-  label.position.set(city.x, 5, city.z);
-  label.scale.set(10, 4, 1);
+  // Readable station label + AQHI badge (demo AQHI until live observations are wired).
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: makeStationBadge(city.name, demoAqhiText()),
+    transparent: true,
+    depthTest: false,
+  }));
+  label.position.set(city.x, 8, city.z + 14);
+  label.scale.set(46, 14, 1);
+  label.renderOrder = 6;
+  label.name = 'label-' + city.name;
   scene.add(label);
+  cityLabels.set(city.name, label);
 });
 
 // NPRI point sources (ESTIMATE rates) as small cones.
