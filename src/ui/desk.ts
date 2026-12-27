@@ -11,6 +11,9 @@ export type DeskStation = { id: string; name: string };
 /** Hourly series, oldest → newest. NO2/O3 in ppb, PM2.5 in µg/m³. */
 export type DeskSeries = { no2Ppb: number[]; o3Ppb: number[]; pm25UgM3: number[]; source: string; demo: boolean };
 
+/** Official published AQHI per station id (ECCC Datamart). Shown as-is instead of recomputing from pollutants. */
+let published = new Map<string, { aqhi: number; source: string }>();
+
 export type Desk = {
   setStations(stations: DeskStation[]): void;
   select(id: string): void;
@@ -21,6 +24,8 @@ export type Desk = {
   render(): void;
   /** AQHI text for a station by id or name (case-insensitive), or null if no such station/series. */
   stationAqhi(idOrName: string): { text: string; source: string } | null;
+  /** Replace the published-AQHI table (live Datamart). Pass an empty map to return to series/demo. */
+  setPublishedAqhi(values: Map<string, { aqhi: number; source: string }>): void;
   showFaceplate(fp: Faceplate | null): void;
 };
 
@@ -123,6 +128,13 @@ export function bindDesk(root: HTMLElement): Desk {
       note.textContent = `Scenario: ${scenario.label} (illustrative, not a forecast)`;
       return;
     }
+    const pub = published.get(selected);
+    if (pub && !wildfire.checked) {
+      kpiAqhi.textContent = formatAqhi(pub.aqhi);
+      kpiAqhi.title = 'Official AQHI published by ECCC (Datamart realtime observation)';
+      note.textContent = name + ': ' + pub.source;
+      return;
+    }
     const s = series.get(selected);
     if (!s) {
       kpiAqhi.textContent = '—';
@@ -164,6 +176,8 @@ export function bindDesk(root: HTMLElement): Desk {
       const q = idOrName.toLowerCase();
       const st = stations.find((x) => x.id.toLowerCase() === q || x.name.toLowerCase().replace(/ \(demo\)$/, '') === q);
       if (!st) return null;
+      const pub = published.get(st.id);
+      if (pub && !wildfire.checked) return { text: formatAqhi(pub.aqhi), source: pub.source };
       const s = series.get(st.id);
       if (!s) return null;
       const wf = wildfire.checked;
@@ -174,5 +188,6 @@ export function bindDesk(root: HTMLElement): Desk {
       };
     },
     showFaceplate(fp: Faceplate | null): void { faceplate.fill(fp); },
+    setPublishedAqhi(values): void { published = new Map(values); render(); },
   };
 }

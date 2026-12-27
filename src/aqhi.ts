@@ -23,6 +23,12 @@ export function parseAqhiCsv(text: string): AqhiObs[] {
   if (lines.length === 0) return [];
 
   const headers = lines[0].split(',').map(h => h.trim());
+
+  // ECCC Datamart Ontario realtime layout (wide): Date,Hour (UTC),<station id>,<station id>,...
+  // Each cell is the official AQHI for that station and hour. Newest rows first.
+  if (headers[0] === 'Date' && /^Hour/i.test(headers[1] ?? '')) {
+    return parseWideAqhi(lines, headers);
+  }
   const result: AqhiObs[] = [];
 
   for (let i = 1; i < lines.length; i++) {
@@ -145,4 +151,42 @@ export function formatAqhi(value: number): string {
   const r = Math.round(value);
   if (r > 10) return '10+';
   return String(Math.max(1, r));
+}
+
+/** MSC location id -> station name for the Ontario Datamart AQHI CSV columns (from MSC GeoMet aqhi-stations). */
+export const ONTARIO_AQHI_IDS: Record<string, string> = {
+  FAFFD: 'Barrie', FALIF: 'Brampton', FALJI: 'Brantford', FAMXK: 'Burlington', FAYJG: 'Grand Bend',
+  FAZKI: 'Dorset', FBKKK: 'Guelph', FBLJL: 'Hamilton Downtown', FBLKS: 'Hamilton Mountain', FCAEN: 'London',
+  FCCOT: 'Cornwall', FCFUU: 'North Bay', FCGKZ: 'Oakville', FCIBD: 'Port Stanley', FCKTB: 'Toronto West',
+  FCNJT: 'Windsor West', FCTOV: 'Sudbury', FCWOV: 'Tiverton', FCWYG: 'Toronto Downtown', FDATE: 'Windsor Downtown',
+  FDCHU: 'Hamilton West', FDEGT: 'Windsor', FDGED: 'Newmarket', FDGEJ: 'Peterborough', FDGEM: 'Milton',
+  FDJFN: 'St. Catharines', FDMOP: 'Oshawa', FDQBU: 'Toronto East', FDQBX: 'Toronto North', FDSUS: 'Parry Sound',
+  FDZCP: 'Sault Ste. Marie', FEAKO: 'Mississauga', FEARV: 'Sarnia', FEBWC: 'Kitchener', FEUTC: 'Chatham',
+  FEUZB: 'Toronto', FEVJR: 'Kingston', FEVJS: 'Belleville', FEVNS: 'Hamilton', FEVNT: 'Ottawa', FCWFX: 'Thunder Bay',
+};
+
+/** Latest valid AQHI per station from the wide Datamart CSV. */
+function parseWideAqhi(lines: string[], headers: string[]): AqhiObs[] {
+  const rows = lines.slice(1).map((l) => l.split(',').map((v) => v.trim()));
+  const key = (r: string[]) => r[0] + 'T' + (r[1] ?? '').padStart(2, '0');
+  rows.sort((a, b) => key(b).localeCompare(key(a)));
+  const out: AqhiObs[] = [];
+  for (let j = 2; j < headers.length; j++) {
+    const id = headers[j];
+    if (!id) continue;
+    for (const row of rows) {
+      const raw = row[j];
+      if (raw === undefined || raw === '') continue;
+      const v = Number(raw);
+      if (!Number.isFinite(v)) continue;
+      out.push({
+        stationId: id,
+        stationName: ONTARIO_AQHI_IDS[id] ?? id,
+        aqhi: v,
+        timestamp: row[0] + ' ' + (row[1] ?? '').padStart(2, '0') + ':00 UTC',
+      });
+      break;
+    }
+  }
+  return out;
 }

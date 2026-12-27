@@ -9,6 +9,10 @@ import { SCENARIOS, applyScenario } from './scenarios.ts';
 import { demoBackground } from './background.ts';
 import { buildBasemap, makeStationBadge } from './basemap.ts';
 import { aqhiFromSeries, formatAqhi } from './aqhi.ts';
+import { loadWind, loadAqhi } from './feeds.ts';
+import { buildPlumeOverlay, WILDFIRE_SOURCE } from './plumeOverlay.ts';
+import type { PlumeSource } from './plume.ts';
+import type { WindGrid } from './wind.ts';
 
 // Southern Ontario desk: 1 world unit = 1 km, origin near Kitchener-Waterloo (43.45N, 80.49W)
 // Coordinates are approximate WGS-84 converted to local tangent plane
@@ -143,6 +147,40 @@ for (const src of SOURCES) {
   scene.add(cone);
 }
 
+// Gaussian plume overlay (NPRI sources, plus illustrative wildfire smoke) steered by the wind grid.
+const plumeOverlay = buildPlumeOverlay();
+scene.add(plumeOverlay.group);
+let windGrid: WindGrid | null = null;
+let windLive = false;
+let aqhiLive = false;
+let aqhiFile = '';
+let showPlumes = true;
+let showWind = true;
+
+function isDaytime(): boolean {
+  const h = Number(new Intl.DateTimeFormat('en-CA', { hour: 'numeric', hour12: false, timeZone: 'America/Toronto' }).format(new Date()));
+  return h >= 7 && h < 19;
+}
+
+function plumeSources(): PlumeSource[] {
+  const list: PlumeSource[] = SOURCES.slice();
+  if (currentScenario === 'wildfire-smoke') list.push(WILDFIRE_SOURCE);
+  return list;
+}
+
+function refreshOverlay(): void {
+  if (!windGrid) return;
+  const { maxUgM3 } = plumeOverlay.update(plumeSources(), windGrid, isDaytime());
+  plumeOverlay.setVisible(showPlumes, showWind);
+  const el = document.querySelector('#kpiPlume');
+  if (el) {
+    const n = plumeSources().length;
+    el.textContent = maxUgM3 >= 0.05
+      ? n + ' sources, peak ' + (maxUgM3 < 1 ? maxUgM3.toFixed(2) : maxUgM3.toFixed(1)) + ' ug/m3 ESTIMATE'
+      : n + ' sources, under 0.05 ug/m3';
+  }
+}
+
 function resize(): void {
   const w = canvas.clientWidth || window.innerWidth;
   const h = canvas.clientHeight || window.innerHeight - 80;
@@ -202,6 +240,7 @@ async function loadDeskStations(): Promise<DeskStation[]> {
 }
 
 void loadDeskStations().then((list: DeskStation[]) => {
+  if (aqhiLive) return; // live Datamart stations already replaced the demo list
   for (const st of list) desk.setSeries(st.id, DEMO_SERIES);
   desk.setStations(list);
 });
@@ -263,6 +302,7 @@ Object.entries(SCENARIOS).forEach(([name, { label }]) => {
 scenarioSelect.addEventListener('change', () => {
   currentScenario = scenarioSelect.value as 'none' | 'summer-smog' | 'wildfire-smoke';
   applyCurrentScenario();
+  refreshOverlay();
 });
 // index.html has no #scenarioControls; fall back to the HUD so the selector is not lost.
 (document.querySelector('#scenarioControls') ?? document.querySelector('#hud')!).appendChild(scenarioSelect);
@@ -270,5 +310,68 @@ scenarioSelect.addEventListener('change', () => {
 // Initialize
 applyCurrentScenario();
 
-document.querySelector('#foot')!.textContent =
-  `${ODBL_CREDIT} · Environment and Climate Change Canada · Open Government Licence – Canada · Open-Meteo (CC BY 4.0) where used. See SOURCES.md. Demo AQHI only (not live).`;
+const FOOT_CREDIT =
+  `${ODBL_CREDIT} · Environment and Climate Change Canada · Open Government Licence – Canada · Open-Meteo (CC BY 4.0) where used. See SOURCES.md.`;
+
+function updateFooter(): void {
+  const aq = aqhiLive ? 'AQHI: LIVE (ECCC Datamart' + (aqhiFile ? ' ' + aqhiFile.slice(0, 10) + ' UTC' : '') + ')' : 'AQHI: DEMO (not live)';
+  const wd = windGrid ? (windLive ? 'Wind: LIVE (Open-Meteo)' : 'Wind: DEMO (offline fallback)') : 'Wind: loading...';
+  document.querySelector('#foot')!.textContent = FOOT_CREDIT + ' · ' + aq + ' · ' + wd;
+}
+updateFooter();
+
+// HUD: plume readout and layer toggles.
+{
+  const hud = document.querySelector<HTMLElement>('#hud')!;
+  const row = document.createElement('div');
+  row.className = 'kpi';
+  row.innerHTML = '<span>Plumes</span><b id="kpiPlume">loading...</b>';
+  const toggles = document.createElement('div');
+  toggles.className = 'kpi';
+  toggles.id = 'layerToggles';
+  const mk = (label: string, on: (v: boolean) => void) => {
+    const l = document.createElement('label');
+    const c = document.createElement('input');
+    c.type = 'checkbox';
+    c.checked = true;
+    c.addEventListener('change', () => { on(c.checked); plumeOverlay.setVisible(showPlumes, showWind); });
+    l.append(c, ' ' + label);
+    return l;
+  };
+  toggles.append(mk('Plumes', (v) => { showPlumes = v; }), mk('Wind arrows', (v) => { showWind = v; }));
+  hud.append(row, toggles);
+}
+
+// Live wind (Open-Meteo) with automatic demo fallback.
+void loadWind().then((feed) => {
+  windGrid = feed.grid;
+  windLive = feed.live;
+  refreshOverlay();
+  updateFooter();
+});
+
+// Live AQHI (ECCC Datamart via /datamart proxy) with automatic demo fallback.
+void loadAqhi().then((feed) => {
+  aqhiLive = feed.live;
+  aqhiFile = feed.file ?? '';
+  if (feed.live) {
+    const stations = feed.obs.map((o) => ({ id: o.stationId, name: o.stationName }));
+    const published = new Map<string, { aqhi: number; source: string }>();
+    for (const o of feed.obs) {
+      published.set(o.stationId, { aqhi: o.aqhi!, source: 'ECCC Datamart AQHI observation, ' + (o.timestamp ?? '') });
+    }
+    desk.setStations(stations);
+    desk.setPublishedAqhi(published);
+    // City badges: prefer a Downtown station with the same city name.
+    for (const city of CITIES) {
+      const hit = feed.obs.find((o) => o.stationName === city.name + ' Downtown') ?? feed.obs.find((o) => o.stationName === city.name);
+      const label = cityLabels.get(city.name);
+      if (!hit || !label) continue;
+      const mat = label.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.map = makeStationBadge(city.name, formatAqhi(hit.aqhi!));
+      mat.needsUpdate = true;
+    }
+  }
+  updateFooter();
+});
